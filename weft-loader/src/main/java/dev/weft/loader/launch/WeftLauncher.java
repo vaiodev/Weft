@@ -54,7 +54,10 @@ final class WeftLauncher {
         }
         Properties build = buildInfo();
         String weftVersion = build.getProperty("weftVersion");
-        var game = GameLocator.locate(System.getProperty("java.class.path"), build.getProperty("minecraftVersion"), side);
+        String minecraftVersion = build.getProperty("minecraftVersion");
+        var startup = datagenDestination == null ? StartupReport.open(gameDir, side, weftVersion, minecraftVersion)
+                : StartupReport.DISABLED;
+        var game = GameLocator.locate(System.getProperty("java.class.path"), minecraftVersion, side);
         WeftLog.info("Weft " + weftVersion + " / Minecraft " + game.minecraftVersion() + " ("
                 + (datagenDestination == null ? side.id() : "datagen") + ")");
         WeftLog.info("Minecraft " + side.id() + ": " + game.gameJar());
@@ -77,8 +80,10 @@ final class WeftLauncher {
             thread.setContextClassLoader(loader);
             var fabric = new FabricLaunch(loader, side, gameDir, game.gameJar(), weftRoot,
                     game.minecraftVersion(), weftVersion, args, mods);
-            loader.initialize(side, mods, gameDir, accessWideners(mods), fabric, datagenDestination != null);
-            fabric.invokePreLaunch();
+            loader.initialize(side, mods, gameDir, accessWideners(mods), fabric, datagenDestination != null, startup);
+            try (var timing = startup.phase("preLaunch")) {
+                fabric.invokePreLaunch(timing);
+            }
             if (datagenDestination != null) {
                 generate(loader, datagenDestination);
                 return;

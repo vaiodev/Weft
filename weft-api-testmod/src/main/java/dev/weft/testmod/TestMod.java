@@ -93,7 +93,10 @@ public final class TestMod implements ContextualModInitializer {
         ItemGroupBuilder.create(ID, "weft_test").title(Component.translatable("itemGroup.testmod.weft_test"))
                 .icon(() -> new ItemStack(ruby)).displayItems((parameters, entries) -> entries.accept(ruby)).register();
 
-        if (!context.isDataGeneration()) registerSimplifiedApiProbes(context);
+        if (!context.isDataGeneration()) {
+            registerSimplifiedApiProbes(context);
+            BlockBreakProbe.register();
+        }
 
         ReloadProbe.register(PackType.SERVER_DATA, id("recipe/ruby.json"), id("loot_table/ruby.json"), id("tags/item/rubies.json"));
         CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) ->

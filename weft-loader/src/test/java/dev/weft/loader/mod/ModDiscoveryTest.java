@@ -193,6 +193,17 @@ class ModDiscoveryTest {
     }
 
     @Test
+    void choosesBetweenDependencyCyclesInDiscoveryOrder() throws IOException {
+        jar("a.jar", extend(manifest("alpha", "*", "{\"delta\":\"*\"}"), "\"recommends\":{\"beta\":\"*\"}"));
+        jar("b.jar", manifest("beta", "*", "{\"gamma\":\"*\"}"));
+        jar("c.jar", manifest("gamma", "*", "{\"beta\":\"*\"}"));
+        jar("d.jar", manifest("delta", "*", "{\"epsilon\":\"*\"}"));
+        jar("e.jar", manifest("epsilon", "*", "{\"delta\":\"*\"}"));
+        // Alpha is waiting on two cycles. Pick the first-discovered dependency, not the first requirement.
+        assertEquals(List.of("beta", "gamma", "delta", "alpha", "epsilon"), discover().stream().map(ModMetadata::id).toList());
+    }
+
+    @Test
     void namesOnlyTheModsInADependencyCycle() throws IOException {
         jar("a.jar", manifest("alpha", "*", "{\"beta\":\"*\"}"));
         jar("b.jar", manifest("beta", "*", "{\"alpha\":\"*\"}"));

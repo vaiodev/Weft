@@ -1,8 +1,13 @@
 package dev.weft.impl.interaction.mixin;
 
+import com.llamalad7.mixinextras.sugar.Local;
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import dev.weft.api.interaction.AttackBlockCallback;
+import dev.weft.api.interaction.BlockBreakEvents;
 import dev.weft.api.interaction.UseBlockCallback;
 import dev.weft.api.interaction.UseItemCallback;
+import dev.weft.impl.interaction.BlockBreakSync;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
@@ -17,6 +22,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.GameMasterBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
@@ -26,6 +33,7 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.Slice;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -67,6 +75,38 @@ abstract class ServerPlayerGameModeMixin {
             player.connection.send(new ClientboundBlockUpdatePacket(pos, level.getBlockState(pos)));
             callback.cancel();
         }
+    }
+
+    @Inject(method = "destroyBlock(Lnet/minecraft/core/BlockPos;)Z",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/Block;playerWillDestroy(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/entity/player/Player;)Lnet/minecraft/world/level/block/state/BlockState;"),
+            cancellable = true, require = 1)
+    private void weft$beforeBlockBreak(BlockPos pos, CallbackInfoReturnable<Boolean> callback,
+                                      @Local BlockState state, @Local BlockEntity blockEntity,
+                                      @Share("blockBreak") LocalRef<BlockBreakEvents.Context> attempt) {
+        if (state.isAir()) return;
+        var context = new BlockBreakEvents.Context(player, level, pos, state, blockEntity);
+        if (BlockBreakEvents.BEFORE.invoker().allowBreak(context)) {
+            attempt.set(context);
+        } else {
+            // Delayed mining can call destroyBlock directly, without destroyAndAck's block update.
+            var connection = player.connection;
+            if (connection != null) {
+                connection.send(new ClientboundBlockUpdatePacket(context.pos(), level.getBlockState(pos)));
+                var currentEntity = level.getBlockEntity(pos);
+                if (currentEntity != null) ((BlockBreakSync) connection).weft$resendBlockEntityAfterAck(currentEntity);
+            }
+            callback.setReturnValue(false);
+        }
+    }
+
+    // Both the no-drops and survival returns can return true even if removeBlock returned false.
+    @Inject(method = "destroyBlock(Lnet/minecraft/core/BlockPos;)Z", at = @At("RETURN"),
+            slice = @Slice(from = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerLevel;removeBlock(Lnet/minecraft/core/BlockPos;Z)Z")),
+            require = 2)
+    private void weft$afterBlockBreak(CallbackInfoReturnable<Boolean> callback, @Local(index = 5) boolean changed,
+                                     @Share("blockBreak") LocalRef<BlockBreakEvents.Context> attempt) {
+        var context = attempt.get();
+        if (changed && context != null) BlockBreakEvents.AFTER.invoker().afterBreak(context);
     }
 
     @Unique

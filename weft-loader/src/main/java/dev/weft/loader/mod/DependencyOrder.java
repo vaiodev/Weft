@@ -105,9 +105,9 @@ final class DependencyOrder {
             path.add(current);
             int next = -1;
             for (int dependency : dependencies.get(current)) {
-                if (!placed[dependency]) {
+                // Discovery order breaks ties consistently, unlike the manifest maps' iteration order.
+                if (!placed[dependency] && (next < 0 || dependency < next)) {
                     next = dependency;
-                    break;
                 }
             }
             if (next < 0) {

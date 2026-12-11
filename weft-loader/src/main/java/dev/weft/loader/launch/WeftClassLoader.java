@@ -85,13 +85,7 @@ public final class WeftClassLoader extends SecureClassLoader implements Closeabl
     }
 
     synchronized void initialize(LaunchSide side, List<ModMetadata> mods, Path gameDir, AccessWidener widener,
-                                 FabricLaunch fabric)
-            throws IOException {
-        initialize(side, mods, gameDir, widener, fabric, false);
-    }
-
-    synchronized void initialize(LaunchSide side, List<ModMetadata> mods, Path gameDir, AccessWidener widener,
-                                 FabricLaunch fabric, boolean dataGeneration) throws IOException {
+                                 FabricLaunch fabric, boolean dataGeneration, StartupReport startup) throws IOException {
         if (entrypoints != null) {
             throw new WeftException("This Weft class loader has already been initialized");
         }
@@ -99,7 +93,7 @@ public final class WeftClassLoader extends SecureClassLoader implements Closeabl
         FabricLoaderImpl.INSTANCE.bind(fabric);
         this.side = side;
         accessWidener = widener;
-        entrypoints = new Entrypoints(side, mods, gameDir, fabric, dataGeneration);
+        entrypoints = new Entrypoints(side, mods, gameDir, fabric, dataGeneration, startup);
         transformer = WeftMixins.initialize(this, side, mods);
     }
 

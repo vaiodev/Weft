@@ -82,6 +82,8 @@ The packaged Weft API and its acceptance mod passed separate title and integrate
 
 After the registry timing fix, the combined-API integrated-world check passed again. `client.log` confirmed both resource reload probes, exactly one prioritized server tick, and `record round trip 7 on Render thread`; the client exited with code 0. This still uses an integrated connection, not TCP.
 
+The [packaged block-break probe](../weft-api-testmod/README.md#packaged-block-break-probe) also passed with Weft API, Fabric API `0.155.3+26.1.2` and Lithium `0.24.7+mc26.1.2` together. In particular, a Weft event vetoed a client-predicted break and the client recovered both the sign text and wax state.
+
 With both APIs installed, an earlier launch discovered the same Weft resources twice, and the Fabric-mounted copy took precedence over `weft:testmod`. With Fabric Resource Loader v1 active, it now mounts Fabric mods' packs under their Fabric IDs, while Weft mounts native mods' packs under `weft:<id>`. Only Fabric's pack discovery is filtered; native mods remain visible through `FabricLoader`'s mod queries. The Weft resource loader still mounts mod packs as a fallback when Fabric Resource Loader v1 is absent.
 
 ## Stage 7 evidence: dedicated-server bootstrap

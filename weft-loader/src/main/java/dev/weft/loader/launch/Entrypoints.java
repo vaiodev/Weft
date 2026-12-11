@@ -21,6 +21,7 @@ public final class Entrypoints {
     private final Path gameDir;
     private final FabricLaunch fabric;
     private final boolean dataGeneration;
+    private final StartupReport startup;
     private final AtomicBoolean commonStarted = new AtomicBoolean();
     private final AtomicBoolean sideStarted = new AtomicBoolean();
     private volatile boolean commonComplete;
@@ -29,19 +30,17 @@ public final class Entrypoints {
     private volatile boolean fabricClientRanBeforeFreeze;
 
     Entrypoints(LaunchSide side, List<ModMetadata> mods) {
-        this(side, mods, Path.of("").toAbsolutePath(), null);
+        this(side, mods, Path.of("").toAbsolutePath(), null, false, StartupReport.DISABLED);
     }
 
-    Entrypoints(LaunchSide side, List<ModMetadata> mods, Path gameDir, FabricLaunch fabric) {
-        this(side, mods, gameDir, fabric, false);
-    }
-
-    Entrypoints(LaunchSide side, List<ModMetadata> mods, Path gameDir, FabricLaunch fabric, boolean dataGeneration) {
+    Entrypoints(LaunchSide side, List<ModMetadata> mods, Path gameDir, FabricLaunch fabric, boolean dataGeneration,
+                StartupReport startup) {
         this.side = side;
         this.mods = List.copyOf(mods);
         this.gameDir = gameDir;
         this.fabric = fabric;
         this.dataGeneration = dataGeneration;
+        this.startup = startup;
     }
 
     // Resolve the launch from the transformed anchor, not from the calling thread.
@@ -105,7 +104,7 @@ public final class Entrypoints {
     public static <T> void runDataGeneration(Class<?> anchor, Class<T> contract, Consumer<T> invoke) {
         var loader = gameLoader(anchor);
         var points = loader.entrypoints();
-        points.run("datagen", points.dataGenerationTarget(), loader, contract, invoke);
+        points.run("datagen", points.dataGenerationTarget(), loader, contract, invoke, null);
     }
 
     private ModMetadata dataGenerationTarget() {
@@ -175,14 +174,12 @@ public final class Entrypoints {
 
     void runCommon(WeftClassLoader loader) {
         if (commonStarted.compareAndSet(false, true)) {
-            var timing = new PhaseTiming("main");
-            for (ModMetadata mod : mods) {
-                long started = System.nanoTime();
-                if (mod.fabric() != null) fabric.invokeMain(mod.id());
-                else run("main", mod, loader, ModInitializer.class, ModInitializer::onInitialize);
-                timing.record(mod, started);
+            try (var timing = startup.phase("main")) {
+                for (ModMetadata mod : mods) {
+                    if (mod.fabric() != null) fabric.invokeMain(mod.id(), timing);
+                    else run("main", mod, loader, ModInitializer.class, ModInitializer::onInitialize, timing);
+                }
             }
-            timing.report();
             // If the client hook already ran, something (e.g. Fabric registry sync) moved the
             // freeze later. Fabric client entrypoints can still register here; Weft's stay after it.
             if (side == LaunchSide.CLIENT && sideRequested && fabric != null) {
@@ -193,15 +190,12 @@ public final class Entrypoints {
     }
 
     private void runFabricClientBeforeFreeze() {
-        var timing = new PhaseTiming("client (Fabric, before registry freeze)");
-        for (ModMetadata mod : mods) {
-            if (mod.fabric() == null) continue;
-            long started = System.nanoTime();
-            fabric.invokeSide(mod.id());
-            timing.record(mod, started);
+        try (var timing = startup.phase("client (Fabric, before registry freeze)")) {
+            for (ModMetadata mod : mods) {
+                if (mod.fabric() != null) fabric.invokeSide(mod.id(), timing);
+            }
+            fabricClientRanBeforeFreeze = true;
         }
-        fabricClientRanBeforeFreeze = true;
-        timing.report();
     }
 
     void runSide(LaunchSide hookSide, WeftClassLoader loader) {
@@ -212,48 +206,17 @@ public final class Entrypoints {
         if (!sideStarted.compareAndSet(false, true)) {
             return;
         }
-        var timing = new PhaseTiming(side.id());
-        for (ModMetadata mod : mods) {
-            if (mod.fabric() != null && fabricClientRanBeforeFreeze) continue;
-            long started = System.nanoTime();
-            if (mod.fabric() != null) {
-                fabric.invokeSide(mod.id());
-            } else {
-                switch (side) {
-                    case CLIENT -> run("client", mod, loader, ClientModInitializer.class, ClientModInitializer::onInitializeClient);
-                    case SERVER -> run("server", mod, loader, DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer);
+        try (var timing = startup.phase(side.id())) {
+            for (ModMetadata mod : mods) {
+                if (mod.fabric() != null) {
+                    if (!fabricClientRanBeforeFreeze) fabric.invokeSide(mod.id(), timing);
+                } else {
+                    switch (side) {
+                        case CLIENT -> run("client", mod, loader, ClientModInitializer.class, ClientModInitializer::onInitializeClient, timing);
+                        case SERVER -> run("server", mod, loader, DedicatedServerModInitializer.class, DedicatedServerModInitializer::onInitializeServer, timing);
+                    }
                 }
             }
-            timing.record(mod, started);
-        }
-        timing.report();
-    }
-
-    /** Logs the phase total and names mods whose initializers are slow enough for players to notice. */
-    static final class PhaseTiming {
-        static final long SLOW_MILLIS = 250;
-
-        private final String phase;
-        private final long started = System.nanoTime();
-        private final java.util.ArrayList<String> slow = new java.util.ArrayList<>();
-        private int count;
-
-        PhaseTiming(String phase) {
-            this.phase = phase;
-        }
-
-        void record(ModMetadata mod, long modStarted) {
-            count++;
-            long millis = (System.nanoTime() - modStarted) / 1_000_000;
-            if (millis >= SLOW_MILLIS) {
-                slow.add(mod.id() + " " + millis + " ms");
-            }
-        }
-
-        void report() {
-            long millis = (System.nanoTime() - started) / 1_000_000;
-            WeftLog.info("Initialized " + count + " mod(s) for " + phase + " in " + millis + " ms"
-                    + (slow.isEmpty() ? "" : "; slowest: " + String.join(", ", slow)));
         }
     }
 
@@ -264,8 +227,10 @@ public final class Entrypoints {
     }
 
     private <T> void run(String phase, ModMetadata mod, WeftClassLoader loader,
-                                 Class<T> contract, Consumer<T> invoke) {
+                         Class<T> contract, Consumer<T> invoke, StartupReport.Phase timing) {
         for (String name : mod.entrypoints().getOrDefault(phase, List.of())) {
+            long started = timing == null ? 0 : System.nanoTime();
+            boolean succeeded = false;
             Scope previous = CURRENT.get();
             CURRENT.set(new Scope(loader, new Context(mod, phase, dataGeneration)));
             try {
@@ -281,6 +246,7 @@ public final class Entrypoints {
                 WeftLog.info("Calling " + phase + " entrypoint " + mod.id() + " -> " + name);
                 T instance = entry.asSubclass(contract).getConstructor().newInstance();
                 invoke.accept(instance);
+                succeeded = true;
             } catch (InvocationTargetException e) {
                 throw failed(mod, phase, name, e.getCause());
             } catch (Exception | LinkageError | AssertionError e) {
@@ -288,6 +254,7 @@ public final class Entrypoints {
             } finally {
                 if (previous == null) CURRENT.remove();
                 else CURRENT.set(previous);
+                if (timing != null) timing.record(mod.id(), started, succeeded);
             }
         }
     }

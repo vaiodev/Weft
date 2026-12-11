@@ -10,6 +10,7 @@ import dev.weft.api.lifecycle.ClientTickEvents;
 import dev.weft.api.loader.ModContext;
 import dev.weft.api.networking.ClientPlayNetworking;
 import dev.weft.api.player.ClientPlayConnectionEvents;
+import dev.weft.testmod.BlockBreakProbe;
 import dev.weft.testmod.ReloadProbe;
 import dev.weft.testmod.TestMod;
 import dev.weft.testmod.TestPayloads;
@@ -42,6 +43,7 @@ public final class TestModClient implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> TestMod.LOGGER.info("[Weft Test] CLIENT_STOPPING"));
         var levelTick = new AtomicBoolean();
         ClientTickEvents.END_LEVEL_TICK.register(level -> TestMod.logFirst(levelTick, "END_CLIENT_LEVEL_TICK"));
+        if (BlockBreakProbe.SMOKE) ClientTickEvents.END_CLIENT_TICK.register(new ClientBlockBreakProbe()::tick);
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (pingKey.consumeClick()) {
                 if (client.player == null) continue;

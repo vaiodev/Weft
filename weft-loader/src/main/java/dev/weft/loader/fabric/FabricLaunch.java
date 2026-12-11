@@ -3,6 +3,7 @@ package dev.weft.loader.fabric;
 import dev.weft.loader.WeftException;
 import dev.weft.loader.WeftLog;
 import dev.weft.loader.launch.LaunchSide;
+import dev.weft.loader.launch.StartupReport;
 import dev.weft.loader.mod.FabricMetadata;
 import dev.weft.loader.mod.ModDiscovery;
 import dev.weft.loader.mod.ModMetadata;
@@ -129,19 +130,19 @@ public final class FabricLaunch implements AutoCloseable {
     public Object gameInstance() { return gameInstance; }
     public void setGameInstance(Object instance) { gameInstance = instance; }
 
-    public void invokePreLaunch() {
-        invoke("preLaunch", PreLaunchEntrypoint.class, null, PreLaunchEntrypoint::onPreLaunch);
+    public void invokePreLaunch(StartupReport.Phase timing) {
+        invoke("preLaunch", PreLaunchEntrypoint.class, null, PreLaunchEntrypoint::onPreLaunch, timing);
     }
 
-    public void invokeMain(String id) {
-        invoke("main", ModInitializer.class, id, ModInitializer::onInitialize);
+    public void invokeMain(String id, StartupReport.Phase timing) {
+        invoke("main", ModInitializer.class, id, ModInitializer::onInitialize, timing);
     }
 
-    public void invokeSide(String id) {
+    public void invokeSide(String id, StartupReport.Phase timing) {
         if (environment == EnvType.CLIENT) {
-            invoke("client", ClientModInitializer.class, id, ClientModInitializer::onInitializeClient);
+            invoke("client", ClientModInitializer.class, id, ClientModInitializer::onInitializeClient, timing);
         } else {
-            invoke("server", DedicatedServerModInitializer.class, id, DedicatedServerModInitializer::onInitializeServer);
+            invoke("server", DedicatedServerModInitializer.class, id, DedicatedServerModInitializer::onInitializeServer, timing);
         }
     }
 
@@ -181,22 +182,35 @@ public final class FabricLaunch implements AutoCloseable {
         return List.copyOf(containers);
     }
 
+    public <T> void invoke(String key, Class<T> type, String modId, Consumer<? super T> action) {
+        invoke(key, type, modId, action, null);
+    }
+
     // Fabric still only offers its deprecated EntrypointException constructor; mods catch this exact type.
     @SuppressWarnings("deprecation")
-    public <T> void invoke(String key, Class<T> type, String modId, Consumer<? super T> action) {
+    private <T> void invoke(String key, Class<T> type, String modId, Consumer<? super T> action, StartupReport.Phase timing) {
         EntrypointException failure = null;
         for (Entry entry : entrypoints.getOrDefault(key, List.of())) {
             String id = entry.id();
             if (modId != null && !modId.equals(id)) continue;
+            long started = timing == null ? 0 : System.nanoTime();
+            boolean skipped = false;
+            boolean succeeded = false;
             try {
                 T instance = entry.get(key, type);
-                if (instance == null) continue; // A schema-0 initializer may implement just one of the contracts.
+                if (instance == null) {
+                    skipped = true; // A schema-0 initializer may implement just one of the contracts.
+                    continue;
+                }
                 WeftLog.info("Calling " + key + " entrypoint " + id + " -> " + entry.definition.value());
                 action.accept(instance);
+                succeeded = true;
             } catch (RuntimeException | LinkageError | AssertionError e) {
                 var problem = e instanceof EntrypointException ee ? ee : new EntrypointException(key, id, e);
                 if (failure == null) failure = problem;
                 else failure.addSuppressed(problem);
+            } finally {
+                if (timing != null && !skipped) timing.record(id, started, succeeded);
             }
         }
         if (failure != null) throw failure;

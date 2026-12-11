@@ -1,7 +1,11 @@
 package dev.weft.loader.launch;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import weft.fixture.FabricStartupFixture;
 import weft.fixture.LifecycleEntrypoint;
 
 import java.io.File;
@@ -35,6 +39,7 @@ class MixinLaunchTest {
                 "fixture: building initial screens", "[ExampleMod] Mixin aktiv!", "fixture: title opened",
                 "fixture: starting listener"), result.events());
         assertTrue(result.output().contains("Skipping server-only mod inactive"), result.output());
+        assertFalse(Files.exists(gameDir.resolve("logs/weft-startup.json")));
     }
 
     @Test
@@ -71,20 +76,61 @@ class MixinLaunchTest {
     void runsFabricClientOnceBeforeADelayedFreezeButKeepsTheWeftClientAfterIt() throws Exception {
         installMods(temp, LaunchSide.CLIENT);
         installFabricFixture(temp.resolve("mods"));
-        var result = launch(LaunchSide.CLIENT, "--fixture-delayed-registry-freeze");
+        writeFabricStartupFixture("legacy.jar", """
+                {"id":"legacy_fixture","version":"1.0.0","initializers":["weft.fixture.FabricStartupFixture"]}
+                """);
+        var result = launchWithReport(LaunchSide.CLIENT, "--fixture-delayed-registry-freeze");
         assertEquals(0, result.exitCode(), result.output());
         var order = List.of("fixture: registries ready", "fixture: early client hook", "fabric fixture: main class",
                 "fabric fixture: client field", "fixture: registries frozen", "fixture: client");
         assertEquals(order, result.output().lines().filter(order::contains).toList(), result.output());
+        assertEquals(1, result.output().lines().filter("legacy fixture: client"::equals).count(), result.output());
+        var phases = phases(startupReport());
+        assertEquals(List.of("preLaunch", "main", "client (Fabric, before registry freeze)", "client"), phaseNames(phases));
+        assertEquals(List.of("examplemod", "fabric_fixture", "fixture"), timedModIds(phases.get(1)));
+        assertEquals(List.of("fabric_fixture", "legacy_fixture"), timedModIds(phases.get(2)));
+        assertEquals(List.of("fixture"), timedModIds(phases.get(3)));
     }
 
     @Test
     void clearsTheModContextAfterAnEntrypointFails() throws Exception {
         installMods(temp, LaunchSide.CLIENT);
-        var result = launch(LaunchSide.CLIENT, "--fixture-failing-init");
+        var result = launchWithReport(LaunchSide.CLIENT, "--fixture-failing-init");
         assertNotEquals(0, result.exitCode(), result.output());
         assertTrue(result.events().contains("fixture: context cleared on failure"), result.output());
         assertTrue(result.output().contains("deliberate entrypoint failure"), result.output());
+        var phases = phases(startupReport());
+        assertEquals(List.of("preLaunch", "main"), phaseNames(phases));
+        assertModTime(phases.getLast(), "fixture", 1, 1);
+    }
+
+    @Test
+    void profilesFailedFabricPreLaunchAttemptsWithoutChangingErrorAggregation() throws Exception {
+        Files.createDirectory(temp.resolve("mods"));
+        writeFabricStartupFixture("pre-launch.jar", """
+                {"schemaVersion":1,"id":"pre_fixture","version":"1.0.0","entrypoints":{"preLaunch":[
+                 "weft.fixture.FabricStartupFixture::fail", "weft.fixture.FabricStartupFixture::finish"]}}
+                """);
+        var result = launchWithReport(LaunchSide.CLIENT);
+        assertNotEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("deliberate Fabric preLaunch failure"), result.output());
+        assertTrue(result.output().contains("Fabric fixture: second preLaunch still called"), result.output());
+        assertTrue(result.events().isEmpty(), result.output());
+        var phases = phases(startupReport());
+        assertEquals(List.of("preLaunch"), phaseNames(phases));
+        assertModTime(phases.getFirst(), "pre_fixture", 2, 1);
+    }
+
+    @Test
+    void anUnwritableStartupReportDoesNotPreventStartup() throws Exception {
+        installMods(temp, LaunchSide.SERVER);
+        Path blocked = Files.createDirectories(temp.resolve("logs/weft-startup.json"));
+        Files.writeString(blocked.resolve("keep"), "not a report");
+        var result = launchWithReport(LaunchSide.SERVER);
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("Could not save startup report"), result.output());
+        assertTrue(result.events().contains("fixture: starting listener"), result.output());
+        assertEquals("not a report", Files.readString(blocked.resolve("keep")));
     }
 
     @Test
@@ -101,7 +147,7 @@ class MixinLaunchTest {
         Path mods = Files.createDirectories(temp.resolve("mods"));
         installExample(mods);
         installFabricFixture(mods);
-        var result = launch(side, "--accessToken", "fixture-secret", "--accessToken=fixture-secret");
+        var result = launchWithReport(side, "--accessToken", "fixture-secret", "--accessToken=fixture-secret");
         assertEquals(0, result.exitCode(), result.output());
         assertEquals(List.of("fabric fixture: preLaunch contracts OK", "fabric fixture: custom adapter data",
                         "fabric fixture: main class", "fabric fixture: " + expected),
@@ -111,6 +157,46 @@ class MixinLaunchTest {
                 result.output());
         assertTrue(result.output().indexOf("fixture: registries frozen") < result.output().indexOf("fabric fixture: " + expected),
                 result.output());
+        var report = startupReport();
+        assertEquals(side.id(), report.get("side").getAsString());
+        assertFalse(report.toString().contains("fixture-secret"));
+        var phases = phases(report);
+        assertEquals(List.of("preLaunch", "main", side.id()), phaseNames(phases));
+        assertModTime(phases.getFirst(), "fabric_fixture", 1, 0);
+        assertModTime(phases.get(1), "fabric_fixture", 1, 0);
+        assertModTime(phases.getLast(), "fabric_fixture", 1, 0);
+    }
+
+    private JsonObject startupReport() throws IOException {
+        return JsonParser.parseString(Files.readString(temp.resolve("logs/weft-startup.json"))).getAsJsonObject();
+    }
+
+    private static List<JsonObject> phases(JsonObject report) {
+        return report.getAsJsonArray("phases").asList().stream().map(JsonElement::getAsJsonObject).toList();
+    }
+
+    private static List<String> phaseNames(List<JsonObject> phases) {
+        return phases.stream().map(phase -> phase.get("phase").getAsString()).toList();
+    }
+
+    private static List<String> timedModIds(JsonObject phase) {
+        return phase.getAsJsonArray("mods").asList().stream().map(row -> row.getAsJsonObject().get("id").getAsString())
+                .sorted().toList();
+    }
+
+    private static void assertModTime(JsonObject phase, String id, int attempts, int failures) {
+        double previous = phase.get("durationMillis").getAsDouble();
+        JsonObject found = null;
+        for (var row : phase.getAsJsonArray("mods")) {
+            var mod = row.getAsJsonObject();
+            double millis = mod.get("durationMillis").getAsDouble();
+            assertTrue(millis >= 0 && millis <= previous, phase.toString());
+            previous = millis;
+            if (mod.get("id").getAsString().equals(id)) found = mod;
+        }
+        assertNotNull(found, phase.toString());
+        assertEquals(attempts, found.get("entrypoints").getAsInt());
+        assertEquals(failures, found.get("failedEntrypoints").getAsInt());
     }
 
     @Test
@@ -248,6 +334,13 @@ class MixinLaunchTest {
         Files.copy(Path.of(System.getProperty("weft.test.fabricFixtureJar")), mods.resolve("fabric-fixture.jar"));
     }
 
+    private void writeFabricStartupFixture(String filename, String manifest) throws IOException {
+        try (var jar = new JarOutputStream(Files.newOutputStream(temp.resolve("mods").resolve(filename)))) {
+            put(jar, "fabric.mod.json", manifest.getBytes(StandardCharsets.UTF_8));
+            putClass(jar, FabricStartupFixture.class.getName());
+        }
+    }
+
     private static void writeMod(Path file, String id, String side, String configName,
                                  boolean hasEntrypoints, String configContents) throws IOException {
         String entries = hasEntrypoints ? "[\"" + LifecycleEntrypoint.class.getName() + "\"]" : "[]";
@@ -267,10 +360,18 @@ class MixinLaunchTest {
     }
 
     private Result launch(LaunchSide side, String... args) throws Exception {
-        return launchWithRoots(side, List.of(), args);
+        return launch(side, List.of(), false, args);
+    }
+
+    private Result launchWithReport(LaunchSide side, String... args) throws Exception {
+        return launch(side, List.of(), true, args);
     }
 
     private Result launchWithRoots(LaunchSide side, List<Path> roots, String... args) throws Exception {
+        return launch(side, roots, false, args);
+    }
+
+    private Result launch(LaunchSide side, List<Path> roots, boolean report, String... args) throws Exception {
         Path game = temp.resolve("fake-game.jar");
         try (var jar = new JarOutputStream(Files.newOutputStream(game))) {
             put(jar, "version.json", "{\"id\":\"26.1.2\"}".getBytes(StandardCharsets.UTF_8));
@@ -292,6 +393,7 @@ class MixinLaunchTest {
         String classpath = System.getProperty("weft.test.launchClasspath") + File.pathSeparator + game;
         String mainClass = side == LaunchSide.CLIENT ? WeftClient.class.getName() : WeftServer.class.getName();
         var command = new ArrayList<>(List.of(java.toString(), "-Dfile.encoding=UTF-8", "-Dweft.errorDialog=false"));
+        if (report) command.add("-Dweft.startupReport=true");
         if (!roots.isEmpty()) {
             command.add("-Dweft.dev.mods=" + String.join(File.pathSeparator, roots.stream().map(Path::toString).toList()));
         }

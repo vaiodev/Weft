@@ -57,33 +57,36 @@ public final class ModDiscovery {
         Path modsDir = gameDir.resolve("mods");
         Files.createDirectories(modsDir);
         var nested = new NestedJars(gameDir.resolve(".weft").resolve("nested"));
-        var ordered = scan(modsDir, minecraftVersion, weftVersion, side, weftRoot, nested, true);
+        var ordered = scan(listInstalled(modsDir), minecraftVersion, weftVersion, side, weftRoot, nested, true);
         nested.prune(); // After every nested JAR of this launch was extracted or refreshed.
         return ordered;
     }
 
     /** Resolves only installed JARs, using a private temporary cache instead of the profile's .weft directory. */
-    public static List<ModMetadata> inspect(Path modsDir, Path scratch, String minecraftVersion, String weftVersion,
+    public static List<ModMetadata> inspect(InstalledMods installed, Path scratch, String minecraftVersion, String weftVersion,
                                            LaunchSide side, Path weftRoot) throws IOException {
-        return scan(modsDir, minecraftVersion, weftVersion, side, weftRoot, new NestedJars(scratch), false);
+        return scan(installed, minecraftVersion, weftVersion, side, weftRoot, new NestedJars(scratch), false);
     }
 
-    private static List<ModMetadata> scan(Path modsDir, String minecraftVersion, String weftVersion,
-                                          LaunchSide side, Path weftRoot, NestedJars nested, boolean includeDevelopment)
-            throws IOException {
-        WeftLog.info("Scanning mods in " + modsDir);
-
-        List<Path> jars;
-        List<Path> ignored;
+    /** The install inventory shared by discovery and the modpack lock. No recursive search or dev inputs. */
+    public static InstalledMods listInstalled(Path modsDir) throws IOException {
         try (var files = Files.list(modsDir)) {
             var regular = files.filter(Files::isRegularFile)
                     .sorted(Comparator.comparing(path -> path.getFileName().toString()))
                     .toList();
-            jars = regular.stream().filter(ModDiscovery::isJar).toList();
-            ignored = regular.stream().filter(path -> !isJar(path)).toList();
+            return new InstalledMods(modsDir, regular.stream().filter(ModDiscovery::isJar).toList(),
+                    regular.stream().filter(path -> !isJar(path)).toList());
         }
+    }
+
+    public record InstalledMods(Path directory, List<Path> jars, List<Path> ignored) {}
+
+    private static List<ModMetadata> scan(InstalledMods installed, String minecraftVersion, String weftVersion,
+                                          LaunchSide side, Path weftRoot, NestedJars nested, boolean includeDevelopment)
+            throws IOException {
+        WeftLog.info("Scanning mods in " + installed.directory());
         // Players often drop resource packs or disabled mods here; say why they do not load.
-        for (Path file : ignored) {
+        for (Path file : installed.ignored()) {
             String name = file.getFileName().toString();
             String lower = name.toLowerCase(Locale.ROOT);
             String reason = lower.endsWith(".disabled") ? "disabled"
@@ -91,8 +94,8 @@ public final class ModDiscovery {
                     : "not a JAR";
             WeftLog.info("Ignoring " + name + " in mods (" + reason + ")");
         }
-        if (jars.isEmpty()) {
-            WeftLog.info("No mod JARs in " + modsDir);
+        if (installed.jars().isEmpty()) {
+            WeftLog.info("No mod JARs in " + installed.directory());
         }
 
         // Read every JAR before failing, so one launch reports all broken files instead of the first.
@@ -100,7 +103,7 @@ public final class ModDiscovery {
         var problems = new ArrayList<String>();
         var candidates = new ArrayList<ModMetadata>();
         record Read(ModMetadata mod, String problem) {}
-        List<Read> reads = jars.parallelStream().map(jar -> {
+        List<Read> reads = installed.jars().parallelStream().map(jar -> {
             try {
                 return new Read(readJar(jar, jar.getFileName().toString(), false), null);
             } catch (WeftException e) {

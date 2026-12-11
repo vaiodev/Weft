@@ -10,11 +10,11 @@ From the Weft checkout (`./gradlew.bat` on Windows):
 ./gradlew check assemble sourceDistribution --warning-mode fail
 ```
 
-`check` covers event phase ordering and returns, loader phases and sides, required packs and split resource roots, reload dependencies, payload codecs/negotiation, and the aggregate JAR layout. It does not start Minecraft. Add `--offline` only after the Gradle dependencies and relevant game files are cached.
+`check` covers event phase ordering and returns (including block-break vetoes), loader phases and sides, required packs and split resource roots, reload dependencies, payload codecs/negotiation, and the aggregate JAR layout. It does not start Minecraft. Add `--offline` only after the Gradle dependencies and relevant game files are cached.
 
 | File | Use |
 | --- | --- |
-| `weft-api/build/libs/weft-api-0.2.0.jar` | The **one** installable API JAR, with one `weft.mod.json` and nine Mixin configs. |
+| `weft-api/build/libs/weft-api-0.2.0.jar` | The **one** installable API JAR, with one `weft.mod.json` and its module Mixin configs. |
 | `weft-api-testmod/build/libs/weft-api-testmod-1.0.0.jar` | The example mod, for local tests only. |
 | `weft-api/build/libs/weft-api-0.2.0-sources.jar` | API module sources for IDEs; do not install it. |
 | `weft-api/build/libs/weft-api-0.2.0-javadoc.jar` | Generated API docs, including the bootstrap contracts. Open `weft-api/build/docs/javadoc/index.html` after building. |
@@ -74,6 +74,32 @@ $ticks = @(Select-String -LiteralPath (Join-Path $world 'client.log') -SimpleMat
 if ($ticks.Count -ne 1) { throw "Expected one prioritized tick, saw $($ticks.Count)" }
 ```
 
+### Packaged block-break probe
+
+Run the opt-in probe with `--world` so the driver edits only a copy. The saved player needs open air two blocks east and one to two blocks up. The [test mod](src/main/java/dev/weft/testmod/BlockBreakProbe.java) checks both creative and survival completion, including the original block entity and tool damage before `AFTER`. It also checks that unchanged water does not fire `AFTER` even when vanilla reports the attempt as handled. Finally, the client predicts breaking a waxed sign. The veto keeps the server's original sign and the client must recover its text and wax state. This is an integrated-world test, not a dedicated TCP join.
+
+On 2026-12-11 this passed with the packaged Weft JARs alone and with the unmodified Fabric API `0.155.3+26.1.2` and Lithium `0.24.7+mc26.1.2` JARs installed together. Both runs also passed the record round trip and shut down cleanly. The local logs are `weft-break-native-c2253985/client.log` and `weft-break-fabric-lithium-6fdd5d9e/client.log` under `%LOCALAPPDATA%\Temp\opencode`.
+
+```powershell
+$previous = $env:WEFT_TEST_BLOCK_BREAK
+$env:WEFT_TEST_BLOCK_BREAK = '1'
+try {
+    python tools/smoke-client.py (Join-Path $root "block-break-$id") --java $java `
+        --world 'run/client/saves/New World' --timeout 90 `
+        --mod 'weft-api/build/libs/weft-api-0.2.0.jar' `
+        --mod 'weft-api-testmod/build/libs/weft-api-testmod-1.0.0.jar' `
+        --expect 'BlockBreak client predicted removal' `
+        --expect 'BlockBreak vetoed waxed sign' `
+        --expect 'BlockBreak client prediction restored sign text and wax' `
+        --expect 'BlockBreak smoke passed'
+    if ($LASTEXITCODE -ne 0) { throw 'Block-break smoke failed' }
+} finally {
+    $env:WEFT_TEST_BLOCK_BREAK = $previous
+}
+```
+
+Use a fresh run directory and add `--mod $fabric` to repeat with Fabric API. Add a second `--mod` for Lithium to reproduce the combined run; verify its SHA-256 against the [pinned matrix](../tools/fabric-matrix-26.1.2.json).
+
 ## Shuttle client and integrated world
 
 ```sh
@@ -91,6 +117,7 @@ Shuttle launches the API JAR and the split development outputs. Do not copy thes
 | Required data pack and reload | `/datapack list enabled` includes `weft:testmod`. `/datapack disable "weft:testmod"` is refused with `Required Weft mod pack cannot be disabled: weft:testmod`. Run `/reload`; expect another `SERVER_DATA reload order OK` and a working `/weftping`. |
 | Play packets and HUD | With no menu open, press **K**. Expect `Weft pong!` (German: `Weft-Pong!`) at the top of the HUD for about three seconds, not in chat. Logs show the C2S handler on `Server thread`, the S2C handler on `Render thread`, and a separate opt-in `NETWORK` receiver. |
 | Interactions | With a Ruby in the main hand, right-click air (`UseItem PASS`), then right-click a placed **stone** block within reach. It becomes a **diamond block** on the logical server. Left-click a block and an armor stand in Creative; Vanilla still handles them after `AttackBlock PASS` and `AttackEntity PASS`. Right-clicking a chest with Ruby still opens it. |
+| Block breaks | In Creative, place two standing signs. Add text and apply honeycomb to one of them. Try breaking both: the waxed sign stays with its text (`BlockBreak vetoed waxed sign`); the unwaxed sign breaks (`BlockBreak AFTER (sign)`). |
 | Lifecycle | Joining the world logs `SERVER_STARTED (integrated)` and the first `END_SERVER_TICK`, `END_SERVER_LEVEL_TICK`, and `END_CLIENT_LEVEL_TICK`. There is **no** dedicated initializer line. Leaving and quitting log `SERVER_STOPPING` and `CLIENT_STOPPING`. |
 
 An integrated world uses a local in-memory connection. This run proves Play dispatch and gameplay, not TCP encoding and login on a dedicated server.

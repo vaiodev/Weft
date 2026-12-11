@@ -11,7 +11,10 @@ For unmodified Fabric 26.1.2 mods alongside Weft mods, see the [Fabric installat
 ## Why try Weft?
 
 - **Check a modpack before a launch or server rollout.** [`weft-check`](#check-a-modpack-before-launch) checks both sides offline with Weft's real resolver, without starting Minecraft or touching your profile.
+- **Catch unintended modpack changes.** Save a [modpack lock](#lock-a-tested-modpack) and verify it in CI or on a new server. Even a different JAR with the same mod version is detected.
+- **Find slow initializers.** The optional [startup report](#find-slow-startup-mods) ranks the Weft and Fabric mods that actually ran in each startup phase.
 - **Fix startup failures with fewer restarts.** Weft reports broken JARs and duplicate IDs together, and lists missing dependencies, incompatible versions and wrong-side installs with specific hints. Its crash reports show suspect mods and the Mixins applied to classes in the stack trace.
+- **Write fewer custom Mixins.** For example, [block-break events](weft-api/README.md#protect-and-track-block-breaks-without-a-mixin) let a mod protect a block or react to a completed break without patching Minecraft's mining code.
 - **Keep compatible Fabric mods while using Weft's tooling.** Weft loads both manifest formats and checks them against the same set of mods. Check the [tested versions and limits](docs/fabric-26.1.2.md); support is not equivalent to running every Fabric pack on Fabric Loader.
 
 ## Check a modpack before launch
@@ -29,6 +32,27 @@ Get the `weft-check` artifact from a successful [GitHub Actions build](https://g
 Pass the **existing `mods` folder**, not the entire Minecraft profile. The default is `--side client`. `--side both` checks the same folder independently for client and dedicated server, even if the first check fails. Run the check separately for each folder if you ship different client and server packs.
 
 The report checks both manifest formats, declared dependencies and incompatibilities, bundled mods, access widener syntax, and whether declared Mixin configs can be read from their own JAR. The command does not run game or mod code, download anything, or write to the profile. It uses an operating-system temporary directory for nested JARs and cleans it up when the check finishes. **A pass does not verify Mixin targets, runtime compatibility or gameplay.** For scripts and CI, the exit status is `0` if all selected checks pass, `1` if any check fails, or `2` for invalid arguments.
+
+### Lock a tested modpack
+
+After testing a pack, save a lock from its unchanged `mods` folder. Check a copy against that file before distributing it or deploying it to a server:
+
+```sh
+./bin/weft-check --side both --write-lock ./pack.lock.json ./staging/mods
+./bin/weft-check --verify-lock ./pack.lock.json /srv/minecraft/mods
+```
+
+On Windows, use `.\bin\weft-check.bat` with the same options. Use `--side server` to lock a server-only pack, or make separate locks for separate folders. Verification repeats the side checks saved in the lock; if you pass `--side`, it must match. The lock is written only after all selected checks pass, to a new file outside `mods/`. It never overwrites an existing lock. Commit the lock with the release or store it with the known-good pack; verify the staged copy before switching over.
+
+The lock stores Weft, Minecraft and Fabric compatibility versions and the Java major version, exact top-level JAR filenames and SHA-256 hashes, and the resolved mod order and bundled sources for each checked side. All top-level `.jar` files count, including other-side mods; nested bytes are covered by the containing JAR's hash. It ignores disabled JARs, non-JAR files and subdirectories. The JSON has no timestamps or absolute paths, so identical packs with identical version pins produce the same lock in different directories. Verification reports missing, extra and byte-changed JARs and exits `1` on drift. Keep the folder stable during each check. This does not install mods, check configs or worlds, or replace a play test.
+
+## Find slow startup mods
+
+Add **`-Dweft.startupReport=true`** to the Minecraft profile's JVM arguments, or before the server main class in the `java` command. Weft writes `<gameDir>/logs/weft-startup.json` and updates it after each phase, including a phase that failed. Each profiled launch replaces the previous report; copy it first if you want to compare before and after a pack update.
+
+The report lists `preLaunch`, `main` and the side-specific phases in execution order. Each phase lists the mods that actually attempted an entrypoint, ranked by cumulative `durationMillis`, with the entrypoint and failure counts. On clients where Fabric API delays the registry freeze, the early Fabric `client` phase is shown separately from the later native Weft `client` phase. The report contains no launcher arguments.
+
+These are wall-clock times for resolving, constructing and calling startup entrypoints, including work they wait for. They do not measure all startup work (such as later resource reloads), async work after an entrypoint returns, or FPS. Use the report to decide what to investigate, not to infer how much faster the game would start without a particular mod.
 
 ## Build
 
@@ -94,7 +118,7 @@ After the relevant tasks and Gradle dependencies have been warmed online, use `-
 - Weft reads every JAR in `mods/` and checks every requirement before failing, so one launch reports all broken files, duplicate IDs and unmet dependencies together. Well-known requirements (`minecraft`, `java`, Fabric API, Weft API) and mods installed only for the other side get a short hint on how to fix them.
 - If the client cannot start because of a mod problem, Weft shows the same report in a window with buttons to copy the report and open the mods folder. The window is not shown on a dedicated server, without a display, or in Shuttle development runs; pass `-Dweft.errorDialog=false` to turn it off or `true` to force it.
 - Weft logs before Minecraft starts its own logging, so its lines are not in `logs/latest.log`. They also go to `<gameDir>/logs/weft.log`; the previous launch's file is kept as `weft-previous.log`; share both files when reporting a problem.
-- The log names how long Weft took to prepare mods, how long each initialization phase took, and every mod whose initializer took 250 ms or more.
+- The log names how long Weft took to prepare mods and run each initialization phase, and lists mods that spent at least 250 ms in entrypoints in that phase.
 - Unused nested JARs in `<gameDir>/.weft/nested/` are deleted after 30 days. Each launch refreshes the files it uses.
 - With Weft API installed, `/weft mods` lists the active mods in initialization order: as a client command for the local game, and on a dedicated server for operators (permission level 2) and the console.
 
