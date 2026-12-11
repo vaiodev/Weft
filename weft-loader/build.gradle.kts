@@ -1,6 +1,7 @@
 import dev.weft.build.GenerateLauncherProfiles
 import dev.weft.build.RunMinecraftClient
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.jvm.application.tasks.CreateStartScripts
 import java.security.MessageDigest
 import java.util.HexFormat
 import javax.inject.Inject
@@ -18,6 +19,12 @@ val devExampleMod by configurations.creating {
         attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
         attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
     }
+}
+
+// The checker runs without Minecraft's libraries. Keep its Gson out of the launcher runtime/POM.
+val checkRuntime by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
 }
 
 // Take the binary contracts and the dependency-free version engine, not Fabric's runtime/launcher.
@@ -38,6 +45,7 @@ dependencies {
     implementation(project(":weft-bootstrap"))
     // Minecraft already provides Gson in both launchers and in runClient.
     compileOnly(libs.gson)
+    checkRuntime(libs.gson)
     implementation(libs.mixin)
     implementation(libs.bundles.asm)
     fabricReference("net.fabricmc:fabric-loader:0.20.1")
@@ -107,6 +115,31 @@ tasks.register<Sync>("stageServerRuntime") {
     into(layout.buildDirectory.dir("server-runtime"))
 }
 
+val checkClasspath = files(loaderJar, runtime, checkRuntime)
+val checkScripts by tasks.registering(CreateStartScripts::class) {
+    applicationName = "weft-check"
+    mainClass.set("dev.weft.loader.launch.WeftCheck")
+    outputDir = layout.buildDirectory.dir("weft-check-scripts").get().asFile
+    classpath = checkClasspath
+}
+val modCheckDistribution by tasks.registering(Zip::class) {
+    group = "distribution"
+    description = "Packages the standalone modpack checker for Windows, macOS and Linux."
+    archiveBaseName.set("weft-check")
+    archiveVersion.set(weftVersion)
+    destinationDirectory.set(layout.buildDirectory.dir("distributions"))
+    into("weft-check-$weftVersion") {
+        from(rootProject.layout.projectDirectory.file("LICENSE"))
+        from("src/checkDistribution")
+        from(checkClasspath) { into("lib") }
+        from(checkScripts) {
+            into("bin")
+            filePermissions { unix("rwxr-xr-x") }
+        }
+    }
+}
+tasks.assemble { dependsOn(modCheckDistribution) }
+
 val launcherDir = rootProject.layout.buildDirectory.dir("launcher")
 tasks.register<GenerateLauncherProfiles>("generateLauncherProfiles") {
     group = "distribution"
@@ -136,9 +169,12 @@ tasks.test {
     inputs.files(launchClasspath)
     inputs.files(devExampleMod)
     inputs.files(fabricFixtureJar)
+    val checkerZip = modCheckDistribution.flatMap { it.archiveFile }
+    inputs.file(checkerZip)
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Dweft.test.exampleJar=${exampleJar.get()}", "-Dweft.test.launchClasspath=${launchClasspath.asPath}",
-            "-Dweft.test.fabricFixtureJar=${fabricFixtureJar.get().archiveFile.get().asFile}")
+            "-Dweft.test.fabricFixtureJar=${fabricFixtureJar.get().archiveFile.get().asFile}",
+            "-Dweft.test.checkDistribution=${checkerZip.get().asFile}")
     })
 }
 

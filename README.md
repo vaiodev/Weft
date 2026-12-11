@@ -8,6 +8,28 @@ For unmodified Fabric 26.1.2 mods alongside Weft mods, see the [Fabric installat
 
 **Weft API 0.2.0** is a single installable mod JAR. Mods can use its API without writing any Mixins. See the [API guide](weft-api/README.md), [Fabric-to-Weft migration and line counts](docs/migrate-fabric-to-weft.md), [verified selectors](weft-api/selectors-26.1.2.md), and the [unpublished test mod and acceptance runs](weft-api-testmod/README.md).
 
+## Why try Weft?
+
+- **Check a modpack before a launch or server rollout.** [`weft-check`](#check-a-modpack-before-launch) checks both sides offline with Weft's real resolver, without starting Minecraft or touching your profile.
+- **Fix startup failures with fewer restarts.** Weft reports broken JARs and duplicate IDs together, and lists missing dependencies, incompatible versions and wrong-side installs with specific hints. Its crash reports show suspect mods and the Mixins applied to classes in the stack trace.
+- **Keep compatible Fabric mods while using Weft's tooling.** Weft loads both manifest formats and checks them against the same set of mods. Check the [tested versions and limits](docs/fabric-26.1.2.md); support is not equivalent to running every Fabric pack on Fabric Loader.
+
+## Check a modpack before launch
+
+Get the `weft-check` artifact from a successful [GitHub Actions build](https://github.com/vaiodev/Weft/actions/workflows/build.yml), or run `./gradlew :weft-loader:modCheckDistribution` to create `weft-loader/build/distributions/weft-check-0.2.0.zip`. Extract the ZIP and run the appropriate script from the extracted folder. Point `JAVA_HOME` or `PATH` at Java 25, ideally the same Java runtime your profile uses.
+
+```sh
+./bin/weft-check --side both '/path/to/profile/mods'
+```
+
+```powershell
+.\bin\weft-check.bat --side server 'C:\Minecraft\my server\mods'
+```
+
+Pass the **existing `mods` folder**, not the entire Minecraft profile. The default is `--side client`. `--side both` checks the same folder independently for client and dedicated server, even if the first check fails. Run the check separately for each folder if you ship different client and server packs.
+
+The report checks both manifest formats, declared dependencies and incompatibilities, bundled mods, access widener syntax, and whether declared Mixin configs can be read from their own JAR. The command does not run game or mod code, download anything, or write to the profile. It uses an operating-system temporary directory for nested JARs and cleans it up when the check finishes. **A pass does not verify Mixin targets, runtime compatibility or gameplay.** For scripts and CI, the exit status is `0` if all selected checks pass, `1` if any check fails, or `2` for invalid arguments.
+
 ## Build
 
 Use the Gradle 9.2.1 wrapper. Install a Java 25 JDK (HotSpot), either for Gradle itself or as a detected toolchain. Shuttle reads `javaVersion.majorVersion` from the selected version JSON in [Mojang's Piston Meta manifest](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json). For 26.1.2 this is Java 25 (`java-runtime-epsilon`). The loader and API builds also target Java 25.

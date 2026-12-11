@@ -32,6 +32,43 @@ final class WeftMixins {
     private WeftMixins() {}
 
     static IMixinTransformer initialize(WeftClassLoader loader, LaunchSide side, List<ModMetadata> mods) throws IOException {
+        var configs = collectConfigs(loader, side, mods);
+        WeftMixinService.bind(loader, Map.copyOf(configs.resources()), Map.copyOf(configs.overrides()));
+        var service = selectService();
+        MixinBootstrap.init();
+        service.enterGamePhase();
+        var environment = MixinEnvironment.getDefaultEnvironment();
+        environment.setSide(side == LaunchSide.CLIENT ? MixinEnvironment.Side.CLIENT : MixinEnvironment.Side.SERVER);
+        MixinBootstrap.getPlatform().inject();
+
+        for (var entry : configs.sources().entrySet()) {
+            String name = entry.getKey();
+            var source = entry.getValue();
+            try {
+                Mixins.addConfiguration(name, source);
+            } catch (MixinInitialisationError | RuntimeException e) {
+                throw new WeftException(configLabel(source, name) + ": could not be loaded [mod '" + source.id + "']", e);
+            }
+            // Mixin logs some config parse failures instead of throwing them to the launcher.
+            var config = Mixins.getConfigs().stream().filter(candidate -> candidate.getName().equals(name)).findFirst()
+                    .orElseThrow(() -> invalid(source, name, "Mixin did not register the configuration; see its preceding diagnostics")).getConfig();
+            config.decorate(FabricUtil.KEY_MOD_ID, source.id);
+            config.decorate(FabricUtil.KEY_COMPATIBILITY, source.compatibility);
+        }
+        var transformer = service.createTransformer();
+        initializeMixinExtras(loader);
+        return transformer;
+    }
+
+    /** Reads the configs from their owning mods without bootstrapping Mixin or defining mod classes. */
+    static void checkConfigs(LaunchSide side, List<ModMetadata> mods) throws IOException {
+        var roots = mods.stream().flatMap(mod -> mod.source().roots().stream()).toList();
+        try (var resources = new WeftClassLoader(WeftMixins.class.getClassLoader(), roots)) {
+            collectConfigs(resources, side, mods);
+        }
+    }
+
+    private static ConfigPlan collectConfigs(WeftClassLoader loader, LaunchSide side, List<ModMetadata> mods) {
         var resources = new LinkedHashMap<String, URL>();
         var configsWithRefmaps = new LinkedHashMap<String, byte[]>();
         var sources = new LinkedHashMap<String, ConfigSource>();
@@ -60,31 +97,7 @@ final class WeftMixins {
             }
         }
 
-        WeftMixinService.bind(loader, Map.copyOf(resources), Map.copyOf(configsWithRefmaps));
-        var service = selectService();
-        MixinBootstrap.init();
-        service.enterGamePhase();
-        var environment = MixinEnvironment.getDefaultEnvironment();
-        environment.setSide(side == LaunchSide.CLIENT ? MixinEnvironment.Side.CLIENT : MixinEnvironment.Side.SERVER);
-        MixinBootstrap.getPlatform().inject();
-
-        for (var entry : sources.entrySet()) {
-            String name = entry.getKey();
-            var source = entry.getValue();
-            try {
-                Mixins.addConfiguration(name, source);
-            } catch (MixinInitialisationError | RuntimeException e) {
-                throw new WeftException(configLabel(source, name) + ": could not be loaded [mod '" + source.id + "']", e);
-            }
-            // Mixin logs some config parse failures instead of throwing them to the launcher.
-            var config = Mixins.getConfigs().stream().filter(candidate -> candidate.getName().equals(name)).findFirst()
-                    .orElseThrow(() -> invalid(source, name, "Mixin did not register the configuration; see its preceding diagnostics")).getConfig();
-            config.decorate(FabricUtil.KEY_MOD_ID, source.id);
-            config.decorate(FabricUtil.KEY_COMPATIBILITY, source.compatibility);
-        }
-        var transformer = service.createTransformer();
-        initializeMixinExtras(loader);
-        return transformer;
+        return new ConfigPlan(resources, configsWithRefmaps, sources);
     }
 
     private static void scopeRefmap(WeftClassLoader loader, ModMetadata mod, String name, URL configUrl,
@@ -170,6 +183,8 @@ final class WeftMixins {
     private static String configLabel(ConfigSource source, String config) {
         return source.getDescription() + ": Mixin config '" + config + "'";
     }
+
+    private record ConfigPlan(Map<String, URL> resources, Map<String, byte[]> overrides, Map<String, ConfigSource> sources) {}
 
     private record ConfigSource(String id, String description, int compatibility) implements IMixinConfigSource {
         @Override public String getId() { return id; }

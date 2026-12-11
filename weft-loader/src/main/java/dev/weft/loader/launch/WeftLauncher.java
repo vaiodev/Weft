@@ -9,6 +9,7 @@ import dev.weft.loader.mod.ModMetadata;
 
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Properties;
@@ -57,7 +58,7 @@ final class WeftLauncher {
         WeftLog.info("Weft " + weftVersion + " / Minecraft " + game.minecraftVersion() + " ("
                 + (datagenDestination == null ? side.id() : "datagen") + ")");
         WeftLog.info("Minecraft " + side.id() + ": " + game.gameJar());
-        Path weftRoot = Path.of(WeftLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Path weftRoot = loaderRoot();
         var mods = ModDiscovery.discover(gameDir, game.minecraftVersion(), weftVersion, side, weftRoot);
 
         var classpath = new LinkedHashSet<Path>();
@@ -160,7 +161,15 @@ final class WeftLauncher {
         }
     }
 
-    private static Properties buildInfo() throws IOException {
+    static Path loaderRoot() throws IOException {
+        try {
+            return Path.of(WeftLauncher.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        } catch (URISyntaxException e) {
+            throw new IOException("Cannot locate the Weft loader", e);
+        }
+    }
+
+    static Properties buildInfo() throws IOException {
         try (var in = WeftLauncher.class.getResourceAsStream("/dev/weft/loader/build.properties")) {
             if (in == null) {
                 throw new WeftException("Missing Weft build metadata; build the loader JAR with Gradle");

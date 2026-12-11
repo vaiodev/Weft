@@ -56,8 +56,22 @@ public final class ModDiscovery {
                                              LaunchSide side, Path weftRoot) throws IOException {
         Path modsDir = gameDir.resolve("mods");
         Files.createDirectories(modsDir);
-        WeftLog.info("Scanning mods in " + modsDir);
         var nested = new NestedJars(gameDir.resolve(".weft").resolve("nested"));
+        var ordered = scan(modsDir, minecraftVersion, weftVersion, side, weftRoot, nested, true);
+        nested.prune(); // After every nested JAR of this launch was extracted or refreshed.
+        return ordered;
+    }
+
+    /** Resolves only installed JARs, using a private temporary cache instead of the profile's .weft directory. */
+    public static List<ModMetadata> inspect(Path modsDir, Path scratch, String minecraftVersion, String weftVersion,
+                                           LaunchSide side, Path weftRoot) throws IOException {
+        return scan(modsDir, minecraftVersion, weftVersion, side, weftRoot, new NestedJars(scratch), false);
+    }
+
+    private static List<ModMetadata> scan(Path modsDir, String minecraftVersion, String weftVersion,
+                                          LaunchSide side, Path weftRoot, NestedJars nested, boolean includeDevelopment)
+            throws IOException {
+        WeftLog.info("Scanning mods in " + modsDir);
 
         List<Path> jars;
         List<Path> ignored;
@@ -97,19 +111,8 @@ public final class ModDiscovery {
             if (read.mod() != null) candidates.add(read.mod());
             else problems.add(read.problem());
         }
-        String developmentJars = System.getProperty(DEV_JARS);
-        if (developmentJars != null) {
-            for (String entry : developmentJars.split(Pattern.quote(File.pathSeparator), -1)) {
-                if (entry.isBlank() || !Files.isRegularFile(Path.of(entry)) || !entry.toLowerCase(Locale.ROOT).endsWith(".jar")) {
-                    throw invalid(DEV_JARS, "expected a mod JAR file, got '" + entry + "'");
-                }
-                Path jar = Path.of(entry);
-                candidates.add(readJar(jar, jar.getFileName().toString(), false));
-            }
-        }
-        String developmentRoots = System.getProperty(DEV_MODS);
-        if (developmentRoots != null) {
-            candidates.add(readDevelopment(developmentRoots));
+        if (includeDevelopment) {
+            readDevelopmentCandidates(candidates);
         }
 
         var discovered = new LinkedHashMap<String, ModMetadata>();
@@ -142,7 +145,6 @@ public final class ModDiscovery {
             roots.add(readTree(extras.withNested(List.of(), "fabricloader", BUNDLED_EXTRAS), side, nested, rootIds, 0));
         }
         List<ModMetadata> ordered = ModResolver.resolve(roots, builtins(minecraftVersion, weftVersion), side, otherSide);
-        nested.prune(); // After every nested JAR of this launch was extracted or refreshed.
         for (ModMetadata mod : ordered) {
             String location = (mod.source().development() ? "development output: " : "") + mod.source().label();
             String bundled = mod.parent() == null ? "" : "; bundled by " + mod.parent();
@@ -150,6 +152,23 @@ public final class ModDiscovery {
         }
         WeftLog.info("Found " + ordered.size() + " active mod(s)");
         return List.copyOf(ordered);
+    }
+
+    private static void readDevelopmentCandidates(List<ModMetadata> candidates) throws IOException {
+        String developmentJars = System.getProperty(DEV_JARS);
+        if (developmentJars != null) {
+            for (String entry : developmentJars.split(Pattern.quote(File.pathSeparator), -1)) {
+                if (entry.isBlank() || !Files.isRegularFile(Path.of(entry)) || !entry.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+                    throw invalid(DEV_JARS, "expected a mod JAR file, got '" + entry + "'");
+                }
+                Path jar = Path.of(entry);
+                candidates.add(readJar(jar, jar.getFileName().toString(), false));
+            }
+        }
+        String developmentRoots = System.getProperty(DEV_MODS);
+        if (developmentRoots != null) {
+            candidates.add(readDevelopment(developmentRoots));
+        }
     }
 
     public static Map<String, String> builtins(String minecraftVersion, String weftVersion) {

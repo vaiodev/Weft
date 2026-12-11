@@ -40,3 +40,9 @@ jobs:
             weft-bootstrap/build/libs/*.jar
             weft-api/build/libs/*.jar
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: weft-check
+          path: weft-loader/build/distributions/weft-check-*.zip
+          if-no-files-found: error

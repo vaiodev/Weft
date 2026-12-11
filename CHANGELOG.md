@@ -6,6 +6,7 @@ Changes since Weft 0.2.0. None of these change the mod manifest format.
 
 ### Players
 
+- **`weft-check`.** Check installed Weft and Fabric mods for a client, dedicated server, or both before launching. The standalone tool uses the actual resolver, checks access wideners and Mixin config resources, and needs no Minecraft installation or EULA. It leaves the profile untouched and returns a failure status for CI.
 - **All problems at once.** Weft reads every JAR in `mods/`, every access widener and every requirement before it stops, and lists all broken files, duplicate IDs and unmet dependencies together instead of one per launch.
 - **Error window.** If the client cannot start because of a mod problem, Weft shows the report in a window. The window can open the mods folder and copy the report, and is shown in German on German systems. Turn it off with `-Dweft.errorDialog=false`.
 - **Clearer messages.**
