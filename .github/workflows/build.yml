@@ -23,7 +23,7 @@ jobs:
           java-version: 25
       - uses: gradle/actions/setup-gradle@v4
       # Shuttle downloads Minecraft, its libraries and assets into its own cache; keep it between runs.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.gradle/caches/weft-shuttle
           key: weft-shuttle-${{ runner.os }}-${{ hashFiles('gradle.properties') }}
