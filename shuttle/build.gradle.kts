@@ -30,6 +30,8 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
+val licenseFile = layout.projectDirectory.file("../LICENSE")
+tasks.withType<Jar>().configureEach { from(licenseFile) { into("META-INF") } }
 
 gradlePlugin {
     plugins {
@@ -44,6 +46,16 @@ gradlePlugin {
 
 fun setting(property: String, environment: String) =
     providers.gradleProperty(property).orElse(providers.environmentVariable(environment))
+
+publishing.publications.withType<MavenPublication>().configureEach {
+    pom.licenses {
+        license {
+            name.set("Apache License, Version 2.0")
+            url.set("https://www.apache.org/licenses/LICENSE-2.0")
+            distribution.set("repo")
+        }
+    }
+}
 
 publishing.repositories {
     maven {

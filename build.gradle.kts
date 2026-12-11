@@ -5,6 +5,7 @@ require(weftVersion.matches(Regex("[0-9][A-Za-z0-9._+-]*")) && !weftVersion.ends
     "weftVersion must be a fixed Maven version (no -SNAPSHOT versions)."
 }
 val javaMajor = providers.gradleProperty("minecraftJavaMajor").get().toInt()
+val licenseFile = layout.projectDirectory.file("LICENSE")
 
 allprojects {
     group = "dev.weft"
@@ -16,6 +17,7 @@ subprojects {
         isPreserveFileTimestamps = false
         isReproducibleFileOrder = true
     }
+    tasks.withType<Jar>().configureEach { from(licenseFile) { into("META-INF") } }
     pluginManager.withPlugin("java") {
         if (!pluginManager.hasPlugin("dev.weft.shuttle")) {
             extensions.configure<JavaPluginExtension> {
@@ -53,6 +55,13 @@ configure(listOf(project(":weft-bootstrap"), project(":weft-api"), project(":wef
         extensions.configure<PublishingExtension> {
             publications.create<MavenPublication>("mavenJava") {
                 from(components["java"])
+                pom.licenses {
+                    license {
+                        name.set("Apache License, Version 2.0")
+                        url.set("https://www.apache.org/licenses/LICENSE-2.0")
+                        distribution.set("repo")
+                    }
+                }
             }
             repositories {
                 maven {
@@ -109,7 +118,7 @@ tasks.register<Zip>("sourceDistribution") {
     includeEmptyDirs = false
     from(layout.projectDirectory) {
         into("weft-$weftVersion")
-        include(".gitignore", ".gitattributes", "README.md", "*.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat", "gradle/**")
+        include(".gitignore", ".gitattributes", "LICENSE", "README.md", "*.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat", "gradle/**")
         include("docs/**", "tools/*.py", "tools/*.json")
         val projects = listOf("buildSrc", "shuttle", "weft-bootstrap", "weft-loader", "weft-api", "weft-api-testmod", "example-mod", "weft-example-mod")
         for (projectDir in projects) {
