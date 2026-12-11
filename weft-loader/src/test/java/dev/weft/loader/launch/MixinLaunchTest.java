@@ -68,6 +68,17 @@ class MixinLaunchTest {
     }
 
     @Test
+    void runsFabricClientOnceBeforeADelayedFreezeButKeepsTheWeftClientAfterIt() throws Exception {
+        installMods(temp, LaunchSide.CLIENT);
+        installFabricFixture(temp.resolve("mods"));
+        var result = launch(LaunchSide.CLIENT, "--fixture-delayed-registry-freeze");
+        assertEquals(0, result.exitCode(), result.output());
+        var order = List.of("fixture: registries ready", "fixture: early client hook", "fabric fixture: main class",
+                "fabric fixture: client field", "fixture: registries frozen", "fixture: client");
+        assertEquals(order, result.output().lines().filter(order::contains).toList(), result.output());
+    }
+
+    @Test
     void clearsTheModContextAfterAnEntrypointFails() throws Exception {
         installMods(temp, LaunchSide.CLIENT);
         var result = launch(LaunchSide.CLIENT, "--fixture-failing-init");
@@ -89,7 +100,7 @@ class MixinLaunchTest {
     private void assertFabricLaunch(LaunchSide side, String expected, String opposite) throws Exception {
         Path mods = Files.createDirectories(temp.resolve("mods"));
         installExample(mods);
-        Files.copy(Path.of(System.getProperty("weft.test.fabricFixtureJar")), mods.resolve("fabric-fixture.jar"));
+        installFabricFixture(mods);
         var result = launch(side, "--accessToken", "fixture-secret", "--accessToken=fixture-secret");
         assertEquals(0, result.exitCode(), result.output());
         assertEquals(List.of("fabric fixture: preLaunch contracts OK", "fabric fixture: custom adapter data",
@@ -97,6 +108,8 @@ class MixinLaunchTest {
                 result.output().lines().filter(line -> line.startsWith("fabric fixture: ")).toList());
         assertFalse(result.output().contains("fabric fixture: " + opposite), result.output());
         assertTrue(result.output().indexOf("[ExampleMod] Hello from Weft!") < result.output().indexOf("fabric fixture: main class"),
+                result.output());
+        assertTrue(result.output().indexOf("fixture: registries frozen") < result.output().indexOf("fabric fixture: " + expected),
                 result.output());
     }
 
@@ -229,6 +242,10 @@ class MixinLaunchTest {
     private static void installExample(Path mods) throws IOException {
         Path example = Path.of(System.getProperty("weft.test.exampleJar"));
         Files.copy(example, mods.resolve(example.getFileName()));
+    }
+
+    private static void installFabricFixture(Path mods) throws IOException {
+        Files.copy(Path.of(System.getProperty("weft.test.fabricFixtureJar")), mods.resolve("fabric-fixture.jar"));
     }
 
     private static void writeMod(Path file, String id, String side, String configName,

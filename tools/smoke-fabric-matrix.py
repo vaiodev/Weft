@@ -1,31 +1,12 @@
 """Run pinned upstream Fabric mods individually with Fabric API (Windows x64)."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
-from urllib.request import Request, urlopen
 
-
-def artifact(directory, pin, offline):
-    path = directory / pin["filename"]
-    if path.exists():
-        data = path.read_bytes()
-    elif offline:
-        raise FileNotFoundError(path)
-    else:
-        request = Request(pin["url"], headers={"User-Agent": "Weft/0.2 Fabric smoke matrix"})
-        with urlopen(request, timeout=60) as response:
-            data = response.read()
-    actual = hashlib.sha256(data).hexdigest()
-    if actual != pin["sha256"]:
-        raise ValueError(f"{path}: expected SHA-256 {pin['sha256']}, got {actual}")
-    if not path.exists():
-        with path.open("xb") as out:
-            out.write(data)
-    return path
+from smoke_support import artifact
 
 
 def main():

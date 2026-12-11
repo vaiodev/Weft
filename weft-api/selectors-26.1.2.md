@@ -19,7 +19,7 @@ $server = "$cache/versions/26.1.2/server/versions/26.1.2/server-26.1.2.jar"
 ```powershell
 javap -classpath "$server" -p -c -s net.minecraft.core.registries.BuiltInRegistries
 ```
-**VERIFY:** `bootStrap()V` calls `createContents()V`, `freeze()V`, then `validate(...)`. `RegistryBootstrapMixin` invokes the common entrypoints at the head of `freeze()V`, and releases any pending side bootstrap at `bootStrap()V` return.
+**VERIFY:** `bootStrap()V` calls `createContents()V`, `freeze()V`, then `validate(...)`. `RegistryBootstrapMixin` invokes the common entrypoints at the head of `freeze()V`. If the client hook already ran, the same injection then invokes the Fabric client entrypoints before the freeze. The pending native Weft client entrypoints run at `bootStrap()V` return.
 
 ```powershell
 javap -classpath "$client" -p -c -s net.minecraft.client.ClientBootstrap net.minecraft.client.main.Main

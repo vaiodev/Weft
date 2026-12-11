@@ -26,6 +26,7 @@ public final class Entrypoints {
     private volatile boolean commonComplete;
     private volatile boolean registryComplete;
     private volatile boolean sideRequested;
+    private volatile boolean fabricClientRanBeforeFreeze;
 
     Entrypoints(LaunchSide side, List<ModMetadata> mods) {
         this(side, mods, Path.of("").toAbsolutePath(), null);
@@ -182,8 +183,25 @@ public final class Entrypoints {
                 timing.record(mod, started);
             }
             timing.report();
+            // If the client hook already ran, something (e.g. Fabric registry sync) moved the
+            // freeze later. Fabric client entrypoints can still register here; Weft's stay after it.
+            if (side == LaunchSide.CLIENT && sideRequested && fabric != null) {
+                runFabricClientBeforeFreeze();
+            }
             commonComplete = true;
         }
+    }
+
+    private void runFabricClientBeforeFreeze() {
+        var timing = new PhaseTiming("client (Fabric, before registry freeze)");
+        for (ModMetadata mod : mods) {
+            if (mod.fabric() == null) continue;
+            long started = System.nanoTime();
+            fabric.invokeSide(mod.id());
+            timing.record(mod, started);
+        }
+        fabricClientRanBeforeFreeze = true;
+        timing.report();
     }
 
     void runSide(LaunchSide hookSide, WeftClassLoader loader) {
@@ -196,6 +214,7 @@ public final class Entrypoints {
         }
         var timing = new PhaseTiming(side.id());
         for (ModMetadata mod : mods) {
+            if (mod.fabric() != null && fabricClientRanBeforeFreeze) continue;
             long started = System.nanoTime();
             if (mod.fabric() != null) {
                 fabric.invokeSide(mod.id());

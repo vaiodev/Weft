@@ -17,6 +17,7 @@ Changes since Weft 0.2.0. None of these change the mod manifest format.
 - **Crash reports** list **Suspected Mods** (mods whose classes are in the stack trace), **Mixins in Stacktrace** (Mixins applied to those classes, with their mod) and the path of the Weft log.
 - **`logs/weft.log`.** Weft logs before Minecraft starts its own logging, so its lines were missing from `logs/latest.log`. They are now also written to `logs/weft.log`, and the previous launch's log is kept as `logs/weft-previous.log`.
 - **`/weft mods`** lists the active mods: as a client command, and on dedicated servers for operators and the console.
+- **Fabric client initialization.** If Fabric API delays the registry freeze, Fabric client entrypoints run after common initialization but before the freeze. Native Weft client entrypoints still run after registry bootstrap.
 
 ### Performance and housekeeping
 
