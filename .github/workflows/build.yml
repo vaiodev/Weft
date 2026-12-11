@@ -31,7 +31,7 @@ jobs:
       - name: Check and assemble
         shell: bash
         run: ./gradlew check assemble --stacktrace
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
         with:
           name: weft-jars
@@ -40,7 +40,7 @@ jobs:
             weft-bootstrap/build/libs/*.jar
             weft-api/build/libs/*.jar
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.os == 'ubuntu-latest'
         with:
           name: weft-check
